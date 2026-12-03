@@ -16,6 +16,7 @@ const nextConfig: NextConfig = {
   experimental: {
     scrollRestoration: true,
     agentFeedback: false,
+    agentUpgrade: 'latest',
   },
   cacheComponents: true,
   partialPrefetching: true,
