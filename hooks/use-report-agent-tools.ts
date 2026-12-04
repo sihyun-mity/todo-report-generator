@@ -17,6 +17,7 @@ import {
   AGENT_CHANGE_PREVIEW_MAX_LINES,
   AGENT_HIGHLIGHT_DATE_ID,
   REPORT_FORM_ACTION_TOOLS,
+  REPORT_EXPORT_ORDER_LABEL,
   REPORT_SCREEN_FEATURE_TOOLS,
 } from '@/constants';
 import { toolError, toolText, toolUnavailable } from '@/lib/webmcp';
@@ -31,6 +32,7 @@ import {
   dedupeTasks,
   diffReportForm,
   downloadReportHistory,
+  readReportExportOrder,
   euro,
   findDetail,
   findProject,
@@ -85,6 +87,8 @@ const OPEN_DIALOG_REQUEST = /열어|열기|띄워|켜\s*줘|보여|창|붙여\s*
 const REPEAT_TODAY_REQUEST =
   /오늘\s*(한|했던)\s*(업무|작업|일)|금일\s*(업무|작업)\s*(전부|모두|그대로)|매일\s*(하는|반복)|반복(하는|되는)?\s*(업무|작업)/;
 // 진행률을 다른 구역의 같은 작업처럼 맞추라는 말("진행률도 똑같이 해줘")
+// 내보내기 순서를 말한 요청 — 말하지 않았으면 저장한 정렬 설정을 따른다(export_reports)
+const EXPORT_ORDER_REQUEST = /최신|최근|내림차순|새로운|역순|오래된|과거|오름차순|예전|옛날/;
 const SAME_PROGRESS_REQUEST = /똑같이|같게|동일하게|그대로|맞춰/;
 // 같은 작업이 겹친다는 말 — 중복 작업 정리는 이 말이 있을 때만 후보다
 const DUPLICATE_REQUEST =
@@ -1808,29 +1812,40 @@ export const useReportAgentTools = ({
         title: '보고서 기록 내보내기',
         kind: 'save',
         description:
-          'Download all saved reports as a file. format is "txt" (report texts by date) or "json" (projects, tasks and progress). History is kept. Shows a confirmation.',
+          'Download all saved reports as a file. format is "txt" (report texts by date) or "json" (projects, tasks and progress). order is "oldest" (oldest date first) or "newest" (latest date first); leave it out to use the order the user picked in the export menu. History is kept. Shows a confirmation.',
         inputSchema: {
           type: 'object',
           properties: {
             format: { type: 'string', enum: ['txt', 'json'], description: 'File format. Defaults to txt' },
+            order: {
+              type: 'string',
+              enum: ['oldest', 'newest'],
+              description:
+                "Report order in the file. Only when the user asks for one; otherwise leave it out (the user's saved setting)",
+            },
           },
         },
         execute: async (input, context) => {
           const format = input.format ?? 'txt';
           if (format !== 'txt' && format !== 'json') return toolError('format 은 "txt" 또는 "json" 이어야 합니다.');
+          // 채팅 요청이 순서를 말하지 않았으면 이 기기에 저장한 정렬 설정을 따른다 — 작은 모델이 모든 필드를 채우는 경향이 있다.
+          // WebMCP(요청 문장 없음)는 외부 에이전트가 넘긴 값을 믿는다
+          const asked = context.request === undefined || EXPORT_ORDER_REQUEST.test(context.request);
+          const order =
+            asked && (input.order === 'oldest' || input.order === 'newest') ? input.order : readReportExportOrder();
           const items = await useReportHistoryStore.getState().fetchAllHistory();
           if (!items) return toolError('보고서 기록을 불러오지 못했습니다.');
           if (items.length === 0) return toolError('내보낼 기록이 없습니다.');
 
           const ok = await context.confirm({
             title: '기록 내보내기',
-            description: `보고서 기록 ${items.length}건을 ${format === 'txt' ? '텍스트(.txt)' : 'JSON(.json)'} 파일로 내려받습니다.`,
+            description: `보고서 기록 ${items.length}건을 ${REPORT_EXPORT_ORDER_LABEL[order]} ${format === 'txt' ? '텍스트(.txt)' : 'JSON(.json)'} 파일로 내려받습니다.`,
             confirmText: '내려받기',
           });
           if (!ok) return toolError('사용자가 내보내기를 취소했습니다.');
-          downloadReportHistory(items, format);
+          downloadReportHistory(items, format, order);
           toast.success(`기록 ${items.length}건을 내보냈습니다.`);
-          return toolText({ exported: items.length, format });
+          return toolText({ exported: items.length, format, order });
         },
       },
 

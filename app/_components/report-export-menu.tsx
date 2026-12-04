@@ -1,35 +1,28 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Download, FileJson, FileText, Loader2 } from 'lucide-react';
+import { Download, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { ReportExportFormat } from '@/types';
 import { useDismissOnBack } from '@/components';
-import { useDismissLayer, useResetOnHide } from '@/hooks';
+import { useDismissLayer, useReportExportOrder, useResetOnHide } from '@/hooks';
 import { useReportHistoryStore } from '@/stores';
 import { downloadReportHistory } from '@/utils';
+import { REPORT_EXPORT_FORMAT_OPTIONS, ReportExportOrderToggle } from '.';
 
 type Props = {
   // 기록이 하나도 없거나 아직 적재 전이면 비활성화한다.
   disabled: boolean;
 };
 
-const FORMAT_OPTIONS: ReadonlyArray<{
-  format: ReportExportFormat;
-  label: string;
-  description: string;
-  Icon: typeof FileText;
-}> = [
-  { format: 'txt', label: '텍스트 (.txt)', description: '보고서 본문을 날짜순으로 모아 저장', Icon: FileText },
-  { format: 'json', label: 'JSON (.json)', description: '프로젝트·작업·진행률 구조까지 저장', Icon: FileJson },
-];
-
 // 작성한 보고서 기록 전체를 파일로 내려받는 메뉴. 기록 자체는 그대로 남는다.
 // 로그인 사용자는 캘린더가 월 단위로만 적재하므로 store.history 가 아니라 전체를 새로 조회한다.
+// 정렬 순서는 이 기기에 기억해 Nano 내보내기(export_reports)와 함께 쓴다.
 export function ReportExportMenu({ disabled }: Readonly<Props>) {
   const [isOpen, setIsOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const [order, setOrder] = useReportExportOrder();
 
   useDismissLayer(containerRef, () => setIsOpen(false), { enabled: isOpen });
 
@@ -51,7 +44,7 @@ export function ReportExportMenu({ disabled }: Readonly<Props>) {
         toast.error('내보낼 기록이 없습니다.');
         return;
       }
-      downloadReportHistory(items, format);
+      downloadReportHistory(items, format, order);
       toast.success(`기록 ${items.length}건을 내보냈습니다.`);
     } finally {
       setIsExporting(false);
@@ -75,9 +68,13 @@ export function ReportExportMenu({ disabled }: Readonly<Props>) {
       {isOpen && (
         <div
           role="menu"
-          className="absolute top-full right-0 z-20 mt-1 w-60 rounded-lg border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+          className="absolute top-full right-0 z-20 mt-1 w-64 rounded-lg border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
         >
-          {FORMAT_OPTIONS.map(({ format, label, description, Icon }) => (
+          <div className="border-b border-zinc-100 px-2 pt-1.5 pb-2 dark:border-zinc-800">
+            <p className="mb-1.5 px-1 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">정렬 순서</p>
+            <ReportExportOrderToggle value={order} onChange={setOrder} size="sm" />
+          </div>
+          {REPORT_EXPORT_FORMAT_OPTIONS.map(({ format, label, description, Icon }) => (
             <button
               key={format}
               type="button"
