@@ -129,6 +129,9 @@ export type ReportHistoryMode = 'loading' | 'user' | 'guest';
 
 export type ReportExportFormat = 'txt' | 'json';
 
+// 내보내기 파일 안 보고서 순서 — 오래된 날짜부터(oldest) / 최근 날짜부터(newest)
+export type ReportExportOrder = 'oldest' | 'newest';
+
 export type ReportHistoryAddArgs = {
   // 생략하면 현재 연도로 저장한다.
   year?: number;

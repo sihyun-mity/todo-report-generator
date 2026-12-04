@@ -132,6 +132,7 @@ Next.js 기본 파일명이 아니다. 동작:
 
 - **로그인 사용자**: 월 단위 페이지네이션. `initialize()`에서 ① `report_date` 목록만 lightweight으로 fetch(`allReportDates`), ② 가장 최근 월의 본문을 함께 fetch한 뒤에야 `isLoaded: true`로 set한다. 다른 월은 `loadMonth(year, month)`로 lazy 적재 후 `loadedMonths`에 기록. 동시 호출은 모듈 레벨 `monthFetchPromises` Map으로 합쳐진다. 클라이언트 정렬은 하지 않고 Supabase `.order('report_date', desc)` 결과를 그대로 신뢰한다.
 - **게스트**: localStorage에서 한 번에 로드. `MAX_HISTORY_ITEMS` 제한이 있고 `sortGuestByReportDateDesc`로 클라이언트 정렬한다.
+- **내보내기**(`ReportExportMenu` · Nano `export_reports`)는 `fetchAllHistory` 로 전체를 새로 읽어 `downloadReportHistory` 로 내려받는다. 파일 안 정렬 순서(`ReportExportOrder` — 오래된 날짜부터 / 최근 날짜부터)는 메뉴의 토글로 고르고 이 기기 localStorage(`REPORT_EXPORT_ORDER_STORAGE_KEY`, `useReportExportOrder`)에 기억해 Nano 도 따른다. `export_reports` 의 `order` 입력은 요청이 순서를 말했을 때만 쓰고(`EXPORT_ORDER_REQUEST` — 작은 모델이 모든 필드를 채운다) 아니면 저장한 설정을 따른다. WebMCP 는 넘긴 값을 그대로 쓴다.
 - **`addHistory`**: 같은 날짜의 기존 본문과 일치하면 I/O를 건너뛴다(복사 연타 시 무의미한 쓰기 방지). 사용자 모드에서는 upsert 후 해당 월을 직접 refetch — `loadingMonths`를 표시하지 않아 사용자 액션 직후 스켈레톤 깜빡임이 없다.
 
 ### 에이전트 도구 (WebMCP) · Nano(채팅)
