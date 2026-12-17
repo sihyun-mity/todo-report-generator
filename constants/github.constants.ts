@@ -59,6 +59,10 @@ export const COMMIT_IMPORT_SIMILAR_TASK_THRESHOLD = 0.7;
 // 유사도가 이 값 이상 ~ 위 임계값 미만인 애매한 후보만 AI 에 묻는다(표현만 다른 같은 작업). 작업마다 묻는 후보 수 상한.
 export const COMMIT_IMPORT_SIMILAR_TASK_AI_MIN = 0.2;
 export const COMMIT_IMPORT_SIMILAR_TASK_AI_CANDIDATE_LIMIT = 5;
+// 직전 보고서의 100% 작업(예측 보고) 후보를 AI 에 물을 최소 이름 유사도. 오늘 작업 후보(AI_MIN)보다 높게 둔다 — 실제 기록
+// 백테스트(2026-11-16~12-17, 20일)에서 직전 보고서와 같은 작업은 하나도 없었는데, 이름 유사도 0.24~0.26 인 다른 작업
+// ("…Dialog 디자인 시스템 적용" ↔ "주문내역 삭제 확인 Dialog UI 변경")에 AI 가 두 번 다 8점 이상을 줘 실제 새 작업 2건이 해제됐다.
+export const COMMIT_IMPORT_PREVIOUS_TASK_AI_MIN = 0.3;
 // AI 가 "같은 작업"이라고 볼 점수(0-10). 잘못 맞으면 실제 새 작업이 해제돼 빠지므로 작업 연결(7)보다 엄격하게 두고 두 번 채점한다.
 export const COMMIT_IMPORT_SIMILAR_TASK_AI_SCORE = 8;
 // 저장소 작업을 하나도 넣지 않고 적용한 횟수가 이만큼 연속되면 미리보기에서 그 저장소 제외를 제안한다
@@ -75,6 +79,10 @@ export const COMMIT_CLASSIFY_COMPLETE_HOLD_MS = 700;
 export const COMMIT_REPO_MATCH_THRESHOLD = 8;
 // 기존 작업 연결 임계 점수(0-10). PoC 3개 세트에서 일치 ≥7, 불일치 ≤5 로 갈렸다.
 export const COMMIT_TASK_MATCH_THRESHOLD = 7;
+// 오늘의 목표(아직 보고서에 넣지 않은 예정 작업)에 커밋을 붙이는 임계 점수. 잘못 붙으면 오늘 하지 않은 목표가 금일 업무로 옮겨지므로
+// 기존 작업 연결(7)보다 엄격하다. 실제 기록 PoC(2026-11~12, 목표 × 그날 커밋 57쌍 · 같은 작업 49쌍, 각 두 번 채점):
+// 7 에서 목표 오연결 5/57 → 8 에서 2/57(남은 둘은 "홈 UI 업데이트 개발"처럼 넓은 목표).
+export const COMMIT_GOAL_MATCH_THRESHOLD = 8;
 // 보정 메모리에 기억한 작업명(`저장소#scope` → 작업명)을 쓸지 확인하는 임계 점수(0-10). 후보가 그 작업 하나뿐이라 비교할
 // 다른 작업이 없어 같은 영역이면 7-8 점을 쉽게 줬다 — 작업 연결(7)보다 높게 둔다. PoC(react-user-web 커밋, 같은 작업 12·
 // 같은 영역 다른 작업 12건, 각 4회를 두 번 채점 쌍으로): 같은 작업 모두 8-10, 다른 작업 오통과 7 에서 5/24 → 8 에서 3/24.

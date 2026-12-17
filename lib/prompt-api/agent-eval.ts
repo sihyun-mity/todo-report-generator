@@ -591,6 +591,20 @@ export async function runAgentEval({
   planCatalog?: 'short' | 'full';
 }>) {
   setPlanCatalogMode(planCatalog);
+  // 확인은 모두 승인하므로 저장·복사·내보내기(kind: save)는 실제로 실행하지 않는다 — 로그인한 채 돌리면 고른 것만으로
+  // 회원의 보고서 기록에 쓰거나 파일을 내려받는다. 고른 도구는 그대로 기록하고 성공한 것처럼 돌려준다
+  const rawGetTools = getTools;
+  getTools = () =>
+    rawGetTools().map((tool) =>
+      tool.kind === 'save'
+        ? {
+            ...tool,
+            execute: async () => ({
+              content: [{ type: 'text' as const, text: JSON.stringify({ ok: true, evalStub: true }) }],
+            }),
+          }
+        : tool
+    );
   const scenarios = AGENT_EVAL_SCENARIOS.filter((s) => !only || only.some((name) => s.name.includes(name)));
   // 보고서 작성 화면이면 폼이 기록을 불러와 준비될 때까지(보고서 도구가 등록될 때까지) 기다린다 — 새로고침 직후 바로 돌리면
   // 늦게 끝난 불러오기가 시나리오 폼을 덮어써 "지금 있는 프로젝트: (없음)"으로 실패했다

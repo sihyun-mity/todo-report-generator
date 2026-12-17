@@ -26,7 +26,7 @@ import {
   AGENT_CHAT_TOOL_WAIT_MS,
 } from '@/constants';
 import { parseToolUnavailable } from '@/lib/webmcp';
-import { asksGithubImport, eul, euro } from '@/utils';
+import { asksGithubImport, eul, eunneun, euro, iga } from '@/utils';
 import { otherModelOwner, PROMPT_API_OPTIONS, readPromptStream, withModelLock, type ModelOwner } from '.';
 
 // 앱 안 채팅의 한 턴. 모든 단계가 구조화 출력(responseConstraint)이다:
@@ -264,18 +264,23 @@ const EDIT_REQUEST = /이름|바꿔|고쳐|수정|변경|진행률|날짜|순서
 const OPEN_SCREEN_REQUEST = /열어|띄워|들어가|가\s*줘|가자|갈래|돌아가|(화면|페이지|설정|홈|새소식)[^.?!]*이동/;
 // 화면 모드는 "바꿔"보다 먼저 본다 — "다크 모드로 바꿔줘"가 고치기로 가지 않게.
 // 화면 모드·이동을 보지 않던 때는 "어둡게 해줘"가 전체 도구로 넘어가 앞에서 처리하지 못한 "계정 설정 열어줘"를 대신 실행했다
+// 폼을 비우라는 말 — KIND_GUARDS.reset 보다 좁다("모두·전부"는 "모두 금일 업무로 옮겨줘"처럼 비우기가 아닐 때도 쓴다).
+// 없을 때 "작성 내용 초기화해줘"를 저장으로 분류한 뒤 가드가 저장을 버리자 갈 곳이 없어 아무것도 하지 않고 사용법만 답했다
+const CLEAR_FORM_REQUEST = /초기화|비워|리셋|처음부터|싹\s*(지워|비워|삭제)|reset|clear/i;
 const kindFromWords = (request: string): AgentToolKind | 'any' =>
   THEME_REQUEST.test(request)
     ? 'setting'
-    : ADD_REQUEST.test(request)
-      ? 'add'
-      : DELETE_REQUEST.test(request) || EDIT_REQUEST.test(request)
-        ? 'edit'
-        : OPEN_SCREEN_REQUEST.test(request)
-          ? 'navigate'
-          : QUESTION_REQUEST.test(request) || SUMMARY_REQUEST.test(request)
-            ? 'read'
-            : 'any';
+    : CLEAR_FORM_REQUEST.test(request)
+      ? 'reset'
+      : ADD_REQUEST.test(request)
+        ? 'add'
+        : DELETE_REQUEST.test(request) || EDIT_REQUEST.test(request)
+          ? 'edit'
+          : OPEN_SCREEN_REQUEST.test(request)
+            ? 'navigate'
+            : QUESTION_REQUEST.test(request) || SUMMARY_REQUEST.test(request)
+              ? 'read'
+              : 'any';
 // 기록·보고서를 정리·요약해 달라는 말 — 조회다. "이번 주에 쓴 보고서 정리해줘"를 저장·내보내기로 분류한 뒤 갈 곳이 없어 "할 수 없음"으로 끝났다
 // (중복 정리는 중복 작업 정리 도구가 preferredWhen 으로 먼저 가져간다)
 const SUMMARY_REQUEST = /(보고서|기록|업무|작업|한\s*일|주|달)[^.?!]{0,12}(정리|요약)/;
@@ -1407,7 +1412,10 @@ export async function runAgentChatTurn({
           blocked.length > 0
             ? {
                 content: [
-                  { type: 'text', text: `요청에 적힌 "${blocked.join('", "')}"이(가) 입력에 없어 실행하지 않았어요.` },
+                  {
+                    type: 'text',
+                    text: `요청에 적힌 ${iga(`"${blocked.join('", "')}"`)} 입력에 없어 실행하지 않았어요.`,
+                  },
                 ],
                 isError: true,
               }
@@ -1741,7 +1749,7 @@ export async function runAgentChatTurn({
         verifications < AGENT_CHAT_MAX_TOOL_VERIFICATIONS
       ) {
         verifications++;
-        think(`verify-${step}`, `${tool.title}이(가) 맞는지 다시 확인하는 중`);
+        think(`verify-${step}`, `${iga(tool.title)} 맞는지 다시 확인하는 중`);
         // 동작의 종류만 본다 — 지금 상태(폼 값)를 함께 넘기고 맞는지 참·거짓으로 물었더니 "지금 100% 인데 80% 로 바꾸라니
         // 맞지 않는다"처럼 값을 견주다 맞는 도구(진행률 바꾸기)까지 거절했다. 점수로 묻고 분명히 다른 동작일 때만 뺀다
         const verdict = JSON.parse(
@@ -1762,7 +1770,12 @@ export async function runAgentChatTurn({
         if (typeof verdict.score === 'number' && verdict.score <= AGENT_CHAT_TOOL_MISMATCH_SCORE) {
           avoidTools.add(tool.name);
           rejected.push(tool.name);
-          think(`verify-${step}`, `${tool.title}은(는) 요청과 맞지 않아 다른 방법을 찾을게요`, 'done', verdict.doubt);
+          think(
+            `verify-${step}`,
+            `${eunneun(tool.title)} 요청과 맞지 않아 다른 방법을 찾을게요`,
+            'done',
+            verdict.doubt
+          );
           if (rejected.length >= AGENT_CHAT_MAX_TOOL_VERIFICATIONS) {
             unsure = true;
             askUser = true;
@@ -1771,7 +1784,7 @@ export async function runAgentChatTurn({
           pickNote += `\n- You first picked ${rejected.join(', ')}, but it does not do what the user wants${verdict.doubt ? ` (${verdict.doubt})` : ''}. Pick a different tool that does it, "${ASK}" if you cannot tell what they mean, or "${CANNOT}" if nothing here does it.`;
           continue;
         }
-        think(`verify-${step}`, `${tool.title}이(가) 맞아요`, 'done');
+        think(`verify-${step}`, `${iga(tool.title)} 맞아요`, 'done');
       }
 
       // 요청 문장에 그 뜻이 없으면 큰 동작(초기화)을 실행하지 않고 다른 종류의 도구로 다시 고른다

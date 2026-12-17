@@ -118,14 +118,18 @@ export const newTaskNamingPrompt = (
 ) => {
   // "같은 작업이면 과거 작업명을 그대로 재사용"하라고 하면 예시 문구로 커밋과 무관한 작업을 지어내는 일이 있었다.
   // 예시는 문체(길이·어휘·종결 표현) 참고용으로만 쓰게 한다.
+  // 종결 표현 예시로 "~ 개발"을 적어 두었더니 "추천 문구 개선 개발"처럼 동작 뒤에 "개발"을 붙였고, 사용자는 그런 이름 10개를
+  // 모두 고쳤다(2026-11~12 보정 메모리). 문체는 사용자의 예시에서만 읽게 한다.
+  // 사용자 이름처럼 화면·위치를 담아 길게(10-30자) 쓰라고 하면 서로 다른 커밋을 "A 및 B" 로 묶는 이름이 4 → 17건으로 늘어
+  // (실제 기록 20일 백테스트) 길이 제한은 그대로 둔다.
   const style = styleSamples.length
-    ? `\n\nWriting style: this user's past task titles are below. Imitate ONLY their wording style (length, word choice, sentence ending such as "~ 개발", "~ 진행", "~ 대응"). Never copy their content and never create items for them — titles must describe the commits above.\n${styleSamples.map((s) => `- ${s.taskContent}`).join('\n')}`
+    ? `\n\nWriting style: this user's past task titles are below. Imitate ONLY their wording style (length, word choice, how titles end). Never copy their content and never create items for them — titles must describe the commits above.\n${styleSamples.map((s) => `- ${s.taskContent}`).join('\n')}`
     : '';
   return {
     prompt: `Project: "${projectName}". These commit groups are new work items (commit messages may be Korean or English):
 ${groups.map((g, n) => `${n}. ${g.join(' / ')}`).join('\n')}
 
-Merge groups that are clearly the same work item (same feature or same bug). Keep different features separate. Every group number must appear in exactly one item. For each resulting work item, write a short task title IN KOREAN (a noun phrase, at most 25 characters), and list its group numbers.${style}`,
+Merge groups that are clearly the same work item (same feature or same bug). Keep different features separate. Every group number must appear in exactly one item. For each resulting work item, write a short task title IN KOREAN (a noun phrase, at most 25 characters), and list its group numbers. Do not copy a commit message: a Korean sentence like "…를 추가한다" becomes "… 추가".${style}`,
     schema: {
       type: 'object',
       properties: {

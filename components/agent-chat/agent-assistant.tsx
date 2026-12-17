@@ -117,6 +117,24 @@ export function AgentAssistant() {
           getSituation: (scope) => situationRef.current(scope),
         });
       },
+      // GitHub 커밋 가져오기 백테스트 — 날짜별 실제 커밋·기록·메모리(fixture)로 분류해 저장한 작업과 견준다
+      __commitEval: async (
+        options: Parameters<typeof import('@/lib/commit-classifier/commit-eval').runCommitEval>[0]
+      ) => {
+        const { runCommitEval } = await import('@/lib/commit-classifier/commit-eval');
+        return runCommitEval(options);
+      },
+      __commitGoalPoc: async (
+        options: Parameters<typeof import('@/lib/commit-classifier/commit-eval').runGoalScorePoc>[0]
+      ) => {
+        const { runGoalScorePoc } = await import('@/lib/commit-classifier/commit-eval');
+        return runGoalScorePoc(options);
+      },
+      // 메모 정리 회귀 — 실제 보고서를 말로 적은 메모로 정리해 구역·진행률·지어낸 작업을 본다
+      __notesEval: async (options?: Readonly<{ runs?: number; only?: ReadonlyArray<string> }>) => {
+        const { runNotesEval } = await import('@/lib/prompt-api/notes-eval');
+        return runNotesEval(options);
+      },
     });
   }, []);
 

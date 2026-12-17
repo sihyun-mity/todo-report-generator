@@ -122,6 +122,17 @@ const withoutProgressWords = (content: string) =>
     .replace(/\s*(예정|절반\s*완료|절반|완료|진행\s*중|하는\s*중)$/, '')
     .trim() || content.trim();
 
+// 작업 문구에 남은 "20%"·"20 퍼센트"는 진행률로 옮긴다 — 모델이 "주문 후 리뷰 작성 요청 화면 20%"로 남기고 진행률은 50 을
+// 넣었다(실제 Nano 평가 2회 중 1회). 메모에 적힌 숫자가 모델이 고른 값보다 정확하다.
+const PLACEHOLDER_TASK = /^(기타|없음|미정|작업|업무|-)$/;
+const PERCENT_IN_TASK = /\s*(\d{1,3})\s*(%|퍼센트|프로)(\s*(정도|쯤|가량))?\s*$/;
+const withPercentAsProgress = (task: Readonly<{ content: string; progress: number }>) => {
+  const match = task.content.match(PERCENT_IN_TASK);
+  if (!match) return task;
+  const content = task.content.replace(PERCENT_IN_TASK, '').trim();
+  return content ? { content, progress: Math.min(100, Number(match[1])) } : task;
+};
+
 export async function structureNotes(
   notes: string,
   projectNames: ReadonlyArray<string>,
@@ -147,11 +158,14 @@ export async function structureNotes(
           .map((p) => ({
             name: p.name.trim() || '기타',
             tasks: p.tasks
-              .map((t) => ({
-                content: withoutProgressWords(t.content),
-                progress: Math.min(100, Math.max(0, Math.round(t.progress))),
-              }))
-              .filter((t) => t.content !== ''),
+              .map((t) =>
+                withPercentAsProgress({
+                  content: withoutProgressWords(t.content),
+                  progress: Math.min(100, Math.max(0, Math.round(t.progress))),
+                })
+              )
+              // "기타"처럼 이름뿐인 작업은 버린다 — 메모에 없는 줄을 모델이 자리 채우기로 넣었다(실제 Nano 평가)
+              .filter((t) => t.content !== '' && !PLACEHOLDER_TASK.test(t.content)),
           }))
           .filter((p) => p.tasks.length > 0);
       const split = splitNotes(input);

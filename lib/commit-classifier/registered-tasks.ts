@@ -1,6 +1,7 @@
 import {
   COMMIT_IMPORT_SIMILAR_TASK_AI_CANDIDATE_LIMIT,
   COMMIT_IMPORT_SIMILAR_TASK_AI_MIN,
+  COMMIT_IMPORT_PREVIOUS_TASK_AI_MIN,
   COMMIT_IMPORT_SIMILAR_TASK_THRESHOLD,
 } from '@/constants';
 import type { GithubCommit, ImportedTask, PlannedTask, Task } from '@/types';
@@ -126,7 +127,11 @@ export const similarTaskCandidates = (
   ];
   const seen = new Set<string>();
   return candidates
-    .filter((c) => c.score >= COMMIT_IMPORT_SIMILAR_TASK_AI_MIN && c.score < COMMIT_IMPORT_SIMILAR_TASK_THRESHOLD)
+    .filter(
+      (c) =>
+        c.score >= (c.reportedOn ? COMMIT_IMPORT_PREVIOUS_TASK_AI_MIN : COMMIT_IMPORT_SIMILAR_TASK_AI_MIN) &&
+        c.score < COMMIT_IMPORT_SIMILAR_TASK_THRESHOLD
+    )
     .sort((a, b) => b.score - a.score)
     .filter((c) => !seen.has(c.label) && seen.add(c.label))
     .slice(0, COMMIT_IMPORT_SIMILAR_TASK_AI_CANDIDATE_LIMIT);

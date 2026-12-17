@@ -7,6 +7,7 @@ import {
   COMMIT_IMPORT_SIMILAR_TASK_AI_SCORE,
   COMMIT_REPO_MATCH_THRESHOLD,
   COMMIT_TASK_MATCH_THRESHOLD,
+  COMMIT_GOAL_MATCH_THRESHOLD,
 } from '@/constants';
 import { COMMIT_CLASSIFY_STAGE } from '@/enums';
 import type {
@@ -14,6 +15,7 @@ import type {
   ClassifyStageProgress,
   ClassifyThought,
   CommitClassifyStage,
+  CommitImportMemory,
   CommitImportPlan,
   DetailEdit,
   GithubCommit,
@@ -29,6 +31,7 @@ import {
   commitScopeKey,
   createId,
   dayLabel,
+  iga,
   previousReport,
   reportItemDateKey,
   stripCommitPrefix,
@@ -41,6 +44,7 @@ import {
   isReportedCommit,
   similarTaskCandidates,
 } from '@/lib/commit-classifier/registered-tasks';
+import { commitTitleAsTask, tidyTaskTitle } from '@/lib/commit-classifier/task-title';
 import { getPromptApiAvailability, type JsonAsker, openPromptSession } from '@/lib/prompt-api';
 import {
   detailStylePrompt,
@@ -84,6 +88,8 @@ type ClassifyArgs = {
   onThinking: (thought: ClassifyThought) => void;
   // 중단되면 남은 모델 호출을 하지 않고 AbortError 로 끝난다. 중단 뒤에는 onProgress / onThinking 을 부르지 않는다.
   signal?: AbortSignal;
+  // 보정 메모리를 DB 대신 이것으로 쓴다 — 개발용 백테스트(commit-eval)가 그 날짜 시점의 메모리를 넣는다
+  memoryOverride?: CommitImportMemory;
 };
 
 // 판단 과정 한 단계를 띄우고, 모델 응답을 read 로 읽어 갱신(onText)하다가 결과로 마무리(conclude)한다
@@ -123,11 +129,12 @@ export async function classifyCommits({
   onProgress: reportProgress,
   onThinking: reportThinking,
   signal,
+  memoryOverride,
 }: ClassifyArgs): Promise<CommitImportPlan> {
   // 중단된 분류가 새 분류의 진행 표시를 덮어쓰지 않게 한다
   const onProgress = (value: ClassifyProgress) => !signal?.aborted && reportProgress(value);
   const onThinking = (value: ClassifyThought) => !signal?.aborted && reportThinking(value);
-  const memory = await readCommitImportMemory(userId);
+  const memory = memoryOverride ?? (await readCommitImportMemory(userId));
   const styleSamples = collectStyleSamples(history);
   const formProjects = todayProjects.filter((p) => p.name.trim());
   const formByName = new Map(formProjects.map((p) => [p.name.trim(), p]));
@@ -417,7 +424,10 @@ export async function classifyCommits({
         `${quote(project.name)}의 기존 작업 중 커밋 ${group.length}건에 맞는 작업을 찾고 있어요`
       );
       const best = [...scores].sort((a, b) => b.score - a.score)[0];
-      if (!best || best.score < COMMIT_TASK_MATCH_THRESHOLD) {
+      // 오늘의 목표는 더 엄격하게 — 잘못 붙으면 하지 않은 목표가 금일 업무로 옮겨진다
+      const threshold =
+        best && goalTaskIds?.has(best.taskId) ? COMMIT_GOAL_MATCH_THRESHOLD : COMMIT_TASK_MATCH_THRESHOLD;
+      if (!best || best.score < threshold) {
         thought.conclude('맞는 기존 작업이 없어 새 작업으로 모아요');
         keepUnmatched(plan, group);
         continue;
@@ -432,7 +442,7 @@ export async function classifyCommits({
           `${quote(stripCommitPrefix(commit.message))} 커밋이 ${bestName} 작업인지 확인하고 있어요`
         );
         const score = recheck.scores.find((s) => s.taskId === best.taskId)?.score ?? 0;
-        if (score >= COMMIT_TASK_MATCH_THRESHOLD) {
+        if (score >= threshold) {
           recheck.thought.conclude(`${bestName} 작업에 붙여요`);
           attach(plan, project, best.taskId, commit);
         } else {
@@ -471,18 +481,41 @@ export async function classifyCommits({
             .map((title) => title.trim())
             .filter(Boolean)
       );
-      const result = await safeAsk<NewTaskNamingResult>(prompt, schema, thought.onText);
-      for (const item of result?.items ?? []) {
-        // 모델이 같은 번호를 한 항목에 두 번 넣는 경우가 있어 중복을 걷어낸다
-        const members = [...new Set(item.groups)].filter((n) => groups[n] && !assigned.has(n));
-        if (!members.length || !item.titleKo.trim()) continue;
-        members.forEach((n) => assigned.add(n));
-        const memberCommits = members.flatMap((n) => groups[n]);
-        plan.tasks.push(newTask(item.titleKo.trim(), memberCommits));
+      // indexes = 이번 응답의 묶음 번호 → groups 의 번호(빠뜨린 묶음만 다시 물을 때 번호가 달라진다)
+      const takeItems = (result: NewTaskNamingResult | null, indexes: ReadonlyArray<number>) => {
+        for (const item of result?.items ?? []) {
+          // 모델이 같은 번호를 한 항목에 두 번 넣는 경우가 있어 중복을 걷어낸다
+          const members = [...new Set(item.groups)]
+            .map((n) => indexes[n])
+            .filter((n) => n !== undefined && groups[n] && !assigned.has(n));
+          const title = tidyTaskTitle(item.titleKo ?? '');
+          if (!members.length || !title) continue;
+          members.forEach((n) => assigned.add(n));
+          plan.tasks.push(
+            newTask(
+              title,
+              members.flatMap((n) => groups[n])
+            )
+          );
+        }
+      };
+      takeItems(
+        await safeAsk<NewTaskNamingResult>(prompt, schema, thought.onText),
+        groups.map((_, n) => n)
+      );
+      // 모델이 빠뜨린 묶음은 그것만 한 번 더 묻는다 — 빠뜨린 묶음은 커밋 제목을 그대로 작업명으로 써서("…스켈레톤으로 둔다") 모두 고쳐졌다
+      const missed = groups.map((_, n) => n).filter((n) => !assigned.has(n));
+      if (ask && missed.length > 0 && missed.length < groups.length) {
+        const retry = newTaskNamingPrompt(
+          plan.name,
+          missed.map((n) => groups[n].map((c) => c.message)),
+          samplesFor(styleSamples, plan.name)
+        );
+        takeItems(await safeAsk<NewTaskNamingResult>(retry.prompt, retry.schema), missed);
       }
-      // AI 가 빠뜨렸거나 쓸 수 없을 때: 그룹 첫 커밋 제목으로 작업을 만든다
+      // AI 가 끝내 빠뜨렸거나 쓸 수 없을 때: 그룹 첫 커밋 제목을 작업명 꼴로 바꿔 쓴다
       groups.forEach((group, n) => {
-        if (!assigned.has(n)) plan.tasks.push(newTask(stripCommitPrefix(group[0].message), group));
+        if (!assigned.has(n)) plan.tasks.push(newTask(commitTitleAsTask(group[0].message), group));
       });
       thought.conclude(`새 작업 ${plan.tasks.filter((t) => t.existingTaskId === null).length}개로 정리했어요`);
       tick();
@@ -578,7 +611,7 @@ export async function classifyCommits({
               .filter(Boolean),
             ...scoreLines('taskId', names)(text),
           ];
-          const thought = think(`${quote(task.content)}이(가) 이미 넣은 작업과 같은지 보고 있어요`, lines);
+          const thought = think(`${iga(quote(task.content))} 이미 넣은 작업과 같은지 보고 있어요`, lines);
           const result = await safeAsk<SimilarTaskScoreResult>(prompt, schema, thought.onText);
           const best = [...(result?.scores ?? [])].sort((a, b) => b.score - a.score)[0];
           if (!best || best.score < COMMIT_IMPORT_SIMILAR_TASK_AI_SCORE) {
@@ -587,7 +620,7 @@ export async function classifyCommits({
           }
           const bestName = names.get(best.taskId) ?? '';
           thought.conclude(`${quote(bestName)} 작업과 같아 보여요 — 한 번 더 확인해요`);
-          const recheck = think(`${quote(task.content)}이(가) ${quote(bestName)} 작업인지 다시 채점하고 있어요`, lines);
+          const recheck = think(`${iga(quote(task.content))} ${quote(bestName)} 작업인지 다시 채점하고 있어요`, lines);
           const again = await safeAsk<SimilarTaskScoreResult>(prompt, schema, recheck.onText);
           const confirmed =
             (again?.scores.find((s) => s.taskId === best.taskId)?.score ?? 0) >= COMMIT_IMPORT_SIMILAR_TASK_AI_SCORE;

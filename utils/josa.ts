@@ -14,3 +14,5 @@ const josa = (word: string, withBatchim: string, without: string, rieulTakesWith
 };
 export const eul = (word: string) => `${word}${josa(word, '을', '를')}`;
 export const euro = (word: string) => `${word}${josa(word, '으로', '로', true)}`;
+export const iga = (word: string) => `${word}${josa(word, '이', '가')}`;
+export const eunneun = (word: string) => `${word}${josa(word, '은', '는')}`;
