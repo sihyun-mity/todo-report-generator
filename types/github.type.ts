@@ -6,7 +6,7 @@ export type GithubCommit = {
   repo: string;
   message: string;
   url: string;
-  // ISO 8601 (작성 시각)
+  // ISO 8601 (작성 시각 — 리베이스해도 바뀌지 않는다. 커미터 시각이 아니다)
   committedAt: string;
 };
 

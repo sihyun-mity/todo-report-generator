@@ -64,6 +64,27 @@ export const previousReport = <T extends ReportHistoryItem>(
   return anchor?.item ?? null;
 };
 
+/**
+ * 조회한 커밋(작성 시각 순)에서 리베이스·amend·cherry-pick 으로 다시 쓰인 옛 커밋을 뺀다.
+ *
+ * GitHub 커밋 조회의 `since` 는 커미터 시각을 본다. 리베이스는 sha 와 커미터 시각만 새로 만들고 작성 시각은 그대로 두므로,
+ * 예전에 보고한 커밋도 강제 푸시하면 범위 안 커밋으로 다시 잡힌다. 작성 시각이 요청한 시작 시각(직전 보고서 저장 시각)보다
+ * 앞이면 그때 이미 있던 커밋이라 뺀다(`isReportedCommit` 과 같은 기준).
+ *
+ * - `sinceMs` 는 최대 조회 기간으로 자르기 전의 값이어야 한다 — 자른 값으로 견주면 아직 보고하지 않은 커밋까지 빠진다.
+ * - 다시 쓰기 전후의 커밋이 서로 다른 브랜치에 남아 함께 잡히면(저장소·작성 시각·제목이 같다) 하나만 남긴다.
+ */
+export const dropRewrittenCommits = (commits: ReadonlyArray<GithubCommit>, sinceMs: number): Array<GithubCommit> => {
+  const seen = new Set<string>();
+  return commits.filter((c) => {
+    if (new Date(c.committedAt).getTime() < sinceMs) return false;
+    const key = JSON.stringify([c.repo, c.committedAt, c.message]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 // 저장소 + Conventional Commit scope. 같은 묶음의 작업명 보정을 기억하는 키다(scope 가 없으면 기억하지 않는다).
 export const commitScopeKey = (commit: Pick<GithubCommit, 'repo' | 'message'>): string | null => {
   const scope = commitScope(commit.message);

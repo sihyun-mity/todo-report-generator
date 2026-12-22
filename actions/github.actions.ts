@@ -26,7 +26,7 @@ import type {
   GithubFailureReason,
   GithubTokenPayload,
 } from '@/types';
-import { normalizeCommitAuthor, sameCommitAuthor } from '@/utils';
+import { dropRewrittenCommits, normalizeCommitAuthor, sameCommitAuthor } from '@/utils';
 
 // 커밋 가져오기는 로그인 회원 전용이다. 게스트·stale 토큰은 getUser() 가 던질 수 있어 비회원으로 본다.
 async function getMemberId(): Promise<string | null> {
@@ -136,6 +136,7 @@ const toRepoSet = (repos: ReadonlyArray<string>) =>
  * 조회 기간은 범위 끝에서 `GITHUB_COMMITS_MAX_LOOKBACK_DAYS` 까지로 잘라 API 호출 수를 제한하고,
  * 분류할 커밋은 최근 `GITHUB_COMMITS_CLASSIFY_LIMIT` 건만 남긴다(뺀 개수는 `omitted` 로 알려 미리보기에서 안내한다).
  * 저장소·브랜치·페이지 상한이나 저장소 단위 오류로 다 찾아보지 못한 곳(`pageCapped`·`reposCapped`·`repoGaps`)도 함께 알린다.
+ * 리베이스 등으로 다시 쓰여 새로 잡힌 옛 커밋은 뺀다(`dropRewrittenCommits`).
  * `excludedRepos`(사용자가 분류에서 뺀 저장소)는 조회하지 않는다.
  */
 export async function fetchGithubCommits(
@@ -162,7 +163,7 @@ export async function fetchGithubCommits(
     }
     // 작성 시각 오름차순이라 뒤쪽이 최근 커밋이다
     const {
-      commits: found,
+      commits: listed,
       pageCapped,
       reposCapped,
       gaps,
@@ -173,6 +174,8 @@ export async function fetchGithubCommits(
       until,
       toRepoSet(excludedRepos)
     );
+    // 분류 상한을 세기 전에 뺀다 — 다시 쓰인 옛 커밋이 새 커밋 자리를 차지하지 않게
+    const found = dropRewrittenCommits(listed, Number.isFinite(sinceMs) ? sinceMs : floor);
     const commits = found.slice(-GITHUB_COMMITS_CLASSIFY_LIMIT);
     // 쓰는 동안은 연결을 유지한다 — 마지막으로 가져온 때부터 GITHUB_TOKEN_TTL_SECONDS 동안 안 쓰면 끊긴다
     await refreshGithubToken(token);
