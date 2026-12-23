@@ -41,6 +41,13 @@ export const AGENT_CHAT_MAX_TOOL_VERIFICATIONS = 2;
 /** 재확인 점수(0-10)가 이 값 이하면 고른 도구가 요청과 다른 동작이라고 보고 뺀다. 애매한 점수(4-7)는 그대로 실행한다 — 참·거짓으로 물었더니 맞는 도구까지 거절했다. */
 export const AGENT_CHAT_TOOL_MISMATCH_SCORE = 3;
 
+/** 서비스와 관계있는 말인지 매긴 점수(0-10)가 이 값보다 낮으면 앱 기능을 거치지 않고 일반 대화로 답한다.
+ * 실제 Nano 로 잰 점수(각 2회)는 일반 대화 0-4, 앱 요청 6-10 이었다 — 판정 프롬프트를 바꾸면 다시 잰다 */
+export const AGENT_CHAT_APP_SCORE = 5;
+
+/** 일반 대화에 이어 넘기는 앞 대화의 글자 수 상한 — 답변 길이는 제한하지 않으므로 컨텍스트 창에 답할 자리를 남긴다 */
+export const AGENT_GENERAL_HISTORY_MAX_CHARS = 4_000;
+
 /** 대화 기록은 컨텍스트 창에 맞춰 자른다. measureContextUsage 가 없는 브라우저에서만 이 개수로 자른다 */
 export const AGENT_CHAT_FALLBACK_HISTORY_TURNS = 12;
 

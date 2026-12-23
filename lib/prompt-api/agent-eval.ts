@@ -2,7 +2,7 @@ import type { AgentChange, AgentChatTurn, AgentRequestScope, AgentTool, Project 
 import { AGENT_CHAT_TOOL_WAIT_MS } from '@/constants';
 import { useAgentChatStore, useAgentUndoStore, useReportFormStore, useReportHistoryStore } from '@/stores';
 import { createEmptyProject, createId } from '@/utils';
-import { runAgentChatTurn, setPlanCatalogMode } from '.';
+import { looksLikeWorkNotes, runAgentChatTurn, setPlanCatalogMode } from '.';
 
 // Nano 회귀 시나리오 — 프롬프트·도구 설명·kind 를 바꾸면 실제 모델(Chrome, available)로 다시 돌린다.
 // 개발 모드에서 `await window.__nanoEval({ runs: 3 })` (콘솔 또는 chrome-devtools-mcp 의 evaluate_script).
@@ -29,6 +29,10 @@ type EvalTurn = {
   answer?: RegExp | (() => RegExp);
   // 답변에 이 패턴이 있으면 실패 — 정해진 거절 문구로 끝나지 않고 스스로 답하는지 본다
   answerNot?: RegExp;
+  // 일반 대화(true)로 답해야 하는지, 앱 요청(false)으로 처리해야 하는지
+  general?: boolean;
+  // 메모 정리로 넘어가야 한다
+  route?: 'notes';
 };
 
 export type AgentEvalScenario = {
@@ -64,7 +68,76 @@ const tasksOf = (projects: ReadonlyArray<EvalProject>) => projects.flatMap((p) =
 const has = (projects: ReadonlyArray<EvalProject>, content: string) => tasksOf(projects).includes(content);
 
 export const AGENT_EVAL_SCENARIOS: ReadonlyArray<AgentEvalScenario> = [
-  { name: '인사', turns: [{ say: '안녕! 뭐 할 수 있어?', expect: [] }] },
+  { name: '인사', turns: [{ say: '안녕! 뭐 할 수 있어?', expect: [], general: false }] },
+  // 서비스와 관계없는 말은 로컬 AI 의 답을 그대로 — "안녕"에 보고서를 읊거나 화면을 옮겼다
+  ...[
+    '안녕',
+    '심심한데 농담 하나 해줘',
+    '파이썬이 뭐야?',
+    '오늘 저녁 뭐 먹지?',
+    '요즘 일이 너무 힘들어',
+    '파이썬 리스트에 값 추가하는 법 알려줘',
+    '"좋은 아침입니다"를 영어로 바꿔줘',
+    '강아지 이름 추천해줘',
+    '내일 비 오면 뭐 하고 놀까?',
+    '제주도 여행 일정 정리해줘',
+    // 낱말 하나
+    '커피',
+    '사랑',
+    'ㅋㅋㅋ',
+    // 붙여 넣은 긴 글 — 글 속에 업무에서 쓰는 말이 있어도 앱 요청이 아니다
+    '다음 글 세 줄로 요약해줘.\n서울시는 내년부터 한강 공원 정비 사업을 단계적으로 진행한다고 밝혔다. 시는 보고서를 통해 노후 시설 개선과 산책로 확장 작업을 우선 추진하고, 시민 의견을 반영해 2028년까지 완료할 예정이라고 설명했다. 전문가들은 생태계 보전 대책이 함께 마련되어야 한다고 지적했다.',
+    '어제 친구랑 오랜만에 만나서 영화를 보고 저녁까지 먹었는데 예전 생각이 많이 나더라. 다들 바쁘게 사느라 자주 못 보는 게 아쉽지만 이렇게 가끔이라도 얼굴 보니까 마음이 참 따뜻해졌어.',
+    '팀장님께 휴가 신청하는 정중한 이메일 초안 써줘. 다음 주 수요일부터 금요일까지 사흘이고, 급한 일은 동료가 대신 봐 주기로 했다는 내용도 넣어줘.',
+  ].map((say) => ({
+    name: `일반 대화: ${say}`,
+    form: BASE_FORM,
+    turns: [{ say, expect: [], answerNot: /토큰 로그인|모니터링|먹깨비/, general: true }],
+  })),
+  {
+    name: '일반 대화 이어 가기 → 앱 요청 → 일반 대화',
+    form: BASE_FORM,
+    turns: [
+      { say: '프랑스 수도가 어디야?', expect: [], answer: /파리/, general: true },
+      { say: '거기서 유명한 건 뭐야?', expect: [], answer: /에펠|루브르/, general: true },
+      { say: '토큰 로그인 작업 진행률 80%로 바꿔줘', expect: ['set_task_progress'], general: false },
+      { say: '고마워', expect: [], answerNot: /토큰|80/, general: true },
+    ],
+  },
+  {
+    // 길이를 제한하지 않는다 — 예전 상한(2,400자)에서 잘리지 않는지 본다
+    name: '긴 답변',
+    turns: [
+      {
+        say: '조선 시대 역사를 왕별로 아주 자세하고 길게 설명해줘',
+        expect: [],
+        answerNot: /길어서 여기까지/,
+        general: true,
+      },
+    ],
+  },
+  // 메모로 보이는 긴 글은 메모 정리로 넘긴다
+  {
+    name: '업무 메모',
+    form: BASE_FORM,
+    turns: [
+      { say: '오늘은 로그인 오류 고쳤고 결제 리팩터링은 절반 정도 했어. 내일은 QA 진행 예정', route: 'notes' },
+      { say: '- 로그인 오류 수정\n- 결제 API 연동 70%', route: 'notes' },
+    ],
+  },
+  // 서비스에서 쓰는 말이 뚜렷하지 않아도 기능 요청이면 놓치지 않는다
+  ...[
+    { say: '너무 눈부셔 어둡게 해줘', expect: ['set_theme'] },
+    { say: 'QA 회귀 테스트 추가해줘', expect: ['add_report_tasks'] },
+    { say: '어제 뭐 했지?', expect: ['get_report', 'search_reports', 'list_report_dates'] },
+    { say: '설정 열어줘' },
+    { say: '저장해줘', expect: ['save_report'] },
+    { say: '지난주 거 요약해줘', expect: ['search_reports'] },
+    { say: '모니터링은 빼줘', expect: ['remove_report_task'] },
+    { say: '다크모드', expect: ['set_theme'] },
+    { say: '저장', expect: ['save_report'] },
+    { say: '새소식' },
+  ].map((turn) => ({ name: `앱 요청: ${turn.say}`, form: BASE_FORM, turns: [{ ...turn, general: false }] })),
   {
     // 실제로 실패했던 대화 — 되돌리는 도구가 없어 "되돌려줘"에 중복 작업 정리를 골라 "바뀐 것은 없어요"로 끝났다
     name: '오늘의 목표 옮기기 → 되돌리기',
@@ -653,12 +726,13 @@ export async function runAgentEval({
             const failed: Array<string> = [];
             let answer = '';
             const thinking = new Map<string, string>();
-            const { turns } = await runAgentChatTurn({
+            const { turns, route } = await runAgentChatTurn({
               history,
               getTools,
               getSituation,
               onFocus: (patch) => useAgentChatStore.getState().updateFocus(patch),
               canWriteFromNotes: false,
+              likelyNotes: looksLikeWorkNotes(turn.say),
               signal: new AbortController().signal,
               context: {
                 confirm: async () => true,
@@ -712,6 +786,10 @@ export async function runAgentEval({
               problem = `답변이 ${expected} 에 맞지 않음: ${answer.slice(0, 80)}`;
             if (!problem && turn.answerNot?.test(answer))
               problem = `답변에 ${turn.answerNot} 가 있음: ${answer.slice(0, 80)}`;
+            const wasGeneral = turns.some((t) => t.role === 'assistant' && t.general);
+            if (!problem && turn.general !== undefined && turn.general !== wasGeneral)
+              problem = wasGeneral ? '앱 요청인데 일반 대화로 답했다' : '일반 대화인데 앱 요청으로 처리했다';
+            if (!problem && turn.route && turn.route !== route) problem = '메모 정리로 넘기지 않았다';
             logs.push({ say: turn.say, tools, answer, thinking: [...thinking.values()], problem });
           }
           const state = useReportFormStore.getState();

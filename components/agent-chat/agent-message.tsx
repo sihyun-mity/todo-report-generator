@@ -5,7 +5,7 @@ import { AlertCircle, Brain, Check, ChevronDown, Loader2, NotebookPen, Undo2 } f
 import type { AgentAction, AgentChatMessage, AgentNotesDraft, AgentThinkingStep } from '@/types';
 import { AGENT_CHANGE_VISIBLE_LINES } from '@/constants';
 import { cn } from '@/utils';
-import { AgentActionChip } from '.';
+import { AgentActionChip, AgentMarkdown } from '.';
 
 // Nano 대화의 항목 하나 — 말풍선·생각 과정·도구 실행 줄(+변경 카드)·확인 카드·메모 초안·오류
 type AgentMessageProps = {
@@ -50,12 +50,17 @@ export function AgentMessage({
       return (
         // w-fit: 블록 요소라 짧은 답도 최대 폭까지 늘어나던 것을 글 길이에 맞춘다. 모델이 끝에 붙이는 빈 줄은 떼어 낸다.
         <div className="space-y-2">
-          <p className="w-fit max-w-[90%] rounded-2xl rounded-bl-md bg-zinc-100 px-3.5 py-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100">
-            {message.text.trim()}
+          <div
+            className={cn(
+              'w-fit max-w-[90%] rounded-2xl rounded-bl-md bg-zinc-100 px-3.5 py-2 text-sm leading-relaxed wrap-anywhere text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100',
+              !message.general && 'whitespace-pre-wrap'
+            )}
+          >
+            {message.general ? <AgentMarkdown content={message.text} /> : message.text.trim()}
             {message.streaming && (
               <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-current align-middle" />
             )}
-          </p>
+          </div>
           {/* 다음 할 일 — 답변을 다 쓴 뒤에만. 줄바꿈해 칩마다 온전히 보이게 한다 */}
           {!message.streaming && message.actions && message.actions.length > 0 && (
             <div className="flex flex-wrap gap-1.5">

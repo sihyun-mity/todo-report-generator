@@ -6,6 +6,7 @@ export * from './agent-chat-button';
 export * from './agent-composer';
 export * from './agent-input-box';
 export * from './agent-layout-shell';
+export * from './agent-markdown';
 export * from './agent-message';
 export * from './agent-panel';
 export * from './agent-path-tracker';

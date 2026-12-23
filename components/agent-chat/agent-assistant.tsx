@@ -229,7 +229,7 @@ export function AgentAssistant() {
     }
   };
 
-  // 입력창 하나로 부탁과 업무 메모를 함께 받는다. 분명한 메모는 규칙(looksLikeWorkNotes)으로 바로 메모 정리로 보내고,
+  // 입력창 하나로 부탁·업무 메모·일반 대화를 함께 받는다. 메모로 보이는 글(looksLikeWorkNotes)은 일반 대화가 아니면 바로 메모 정리로 보내고,
   // 그 밖에는 채팅으로 보내 의도 분류가 메모(work_notes)라고 하면 거기서 메모 정리로 넘긴다.
   // fresh 면 앞 대화와 관계없는 독립 요청이라 앞 대화 기록 없이 시작한다(startFresh 참고).
   const send = async (text: string, { fresh = false }: Readonly<{ fresh?: boolean }> = {}) => {
@@ -245,10 +245,6 @@ export function AgentAssistant() {
     if (offered && ACCEPT_OFFER.test(text.trim())) {
       setMessages((prev) => [...prev, { id: createId(), role: 'user', text: text.trim() }]);
       runAction(offered);
-      return;
-    }
-    if (canWriteFromNotes && looksLikeWorkNotes(text)) {
-      void submitNotes(text);
       return;
     }
     const controller = begin();
@@ -282,6 +278,7 @@ export function AgentAssistant() {
         // 부탁 표현("~해줘" 등)이 있으면 업무 메모 의도를 아예 후보에서 뺀다 — 앞 대화가 메모 위주면 모델이
         // "지난주 보고서 요약해줘"까지 메모로 골랐다
         canWriteFromNotes: canWriteFromNotes && !hasRequestExpression(text),
+        likelyNotes: canWriteFromNotes && looksLikeWorkNotes(text),
         getTools: () => agentToolsFor(useAgentToolsStore.getState().tools, 'chat'),
         getSituation,
         // 이번 요청이 가리킨 대상·도구가 다룬 대상을 기억해 다음 요청의 "그거"를 풀게 한다
@@ -350,14 +347,14 @@ export function AgentAssistant() {
             ...(change ? { changes: change.lines } : {}),
           });
         },
-        onAnswer: (answer) => {
+        onAnswer: (answer, general) => {
           if (answerId) {
             patchMessage(answerId, { text: answer });
             return;
           }
           const id = createId();
           answerId = id;
-          setMessages((prev) => [...prev, { id, role: 'assistant', text: answer, streaming: true }]);
+          setMessages((prev) => [...prev, { id, role: 'assistant', text: answer, streaming: true, general }]);
         },
       });
       // 마지막 단계와 멈추기가 엇갈려 오류 없이 끝났어도 멈춘 요청으로 다룬다

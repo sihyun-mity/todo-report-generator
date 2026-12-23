@@ -1,6 +1,6 @@
 import type { AgentNotesDraft } from '@/types';
 import { AGENT_CHAT_PROMPT_TIMEOUT_MS, AGENT_NOTES_MAX_CHARS } from '@/constants';
-import { PROMPT_API_OPTIONS, withModelLock } from '.';
+import { hasWorkWords, PROMPT_API_OPTIONS, withModelLock } from '.';
 
 // 자유롭게 적은 업무 메모를 보고서 구조(금일·익일 → 프로젝트 → 작업·진행률)로 정리한다 — "메모로 보고서 쓰기".
 // 채팅 루프와 달리 한 번의 구조화 출력이면 된다. 지시문은 영어, 메모와 결과 문구는 한국어(사용자 표현 그대로).
@@ -196,6 +196,8 @@ export const hasRequestExpression = (text: string) => REQUEST_PATTERN.test(text.
 export const looksLikeWorkNotes = (text: string) => {
   const value = text.trim();
   if (hasRequestExpression(value)) return false;
+  // 업무에서 쓰는 말이 없으면 긴 글이라도 잡담일 수 있다 — 채팅이 일반 대화인지 먼저 가른다
+  if (!hasWorkWords(value)) return false;
   const lines = value.split('\n').filter((line) => line.trim() !== '').length;
   return lines >= 2 || value.length >= 25;
 };

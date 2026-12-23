@@ -5,7 +5,15 @@ export type AgentChatMessage =
   // cancelled — 사용자가 멈춘 요청. 대화 기록(모델에게 넘기는 것)에서는 빠진다
   | { id: string; role: 'user'; text: string; cancelled?: boolean }
   // actions — 답변 뒤에 권하는 다음 할 일 버튼(예: 새소식 목록을 답한 뒤 "가장 최근 소식 열기")
-  | { id: string; role: 'assistant'; text: string; streaming: boolean; actions?: ReadonlyArray<AgentQuickAction> }
+  // general — 일반 대화로 답한 로컬 AI 의 글. 마크다운을 그대로 그린다
+  | {
+      id: string;
+      role: 'assistant';
+      text: string;
+      streaming: boolean;
+      general?: boolean;
+      actions?: ReadonlyArray<AgentQuickAction>;
+    }
   | {
       id: string;
       role: 'tool';
@@ -29,7 +37,8 @@ export type AgentChatMessage =
 // 모델에게 다시 넘기는 대화 기록 — 화면 표시용 항목과 달리 도구 결과 원문까지 담는다
 export type AgentChatTurn =
   | { role: 'user'; text: string }
-  | { role: 'assistant'; text: string }
+  // general — 서비스와 관계없는 일반 대화로 답했다(로컬 AI 에 그대로 물은 답). 다음 일반 대화에는 이런 답만 이어 넘긴다
+  | { role: 'assistant'; text: string; general?: true }
   | {
       role: 'tool';
       name: string;

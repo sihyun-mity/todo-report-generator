@@ -27,7 +27,16 @@ import {
 } from '@/constants';
 import { parseToolUnavailable } from '@/lib/webmcp';
 import { asksGithubImport, eul, eunneun, euro, iga } from '@/utils';
-import { otherModelOwner, PROMPT_API_OPTIONS, readPromptStream, withModelLock, type ModelOwner } from '.';
+import {
+  answerGeneralChat,
+  asksAboutNano,
+  isGeneralChat,
+  otherModelOwner,
+  PROMPT_API_OPTIONS,
+  readPromptStream,
+  withModelLock,
+  type ModelOwner,
+} from '.';
 
 // 앱 안 채팅의 한 턴. 모든 단계가 구조화 출력(responseConstraint)이다:
 // ① 요청 의도(대화·조회·추가·교체…)를 고르고 → ② 그 의도의 도구(+조회 도구)만 후보로 다음 행동을 고르고 →
@@ -529,7 +538,7 @@ const toPlainAnswer = (text: string, keepGreeting: boolean) =>
     .replace(/[ \t]+\n/g, '\n');
 
 // 한 번 다시 물어볼 만한 모델 오류 — 일시적으로 멈추거나 내부 오류를 냈다
-const RETRYABLE_ERRORS = new Set(['TimeoutError', 'UnknownError']);
+export const RETRYABLE_ERRORS = new Set(['TimeoutError', 'UnknownError']);
 
 // 묻지 않은 자기소개 문장은 답 어디에 있든 뗀다 — "나 지금 로그인 되어 있어?"에 "네, 로그인되어 계세요. 저는 Nano입니다."라고 답했다
 // (맨 앞의 자기소개는 toPlainAnswer 가 뗀다). 누구인지·무엇을 하는지 물었으면 그대로 둔다
@@ -551,11 +560,14 @@ type RunOptions = {
   onToolStart: (tool: AgentTool) => void;
   onToolEnd: (tool: AgentTool, result: WebMcpToolResult) => void;
   // 답변 스트리밍 — 지금까지 생성된 전체 문장
-  onAnswer: (text: string) => void;
+  // general — 일반 대화의 답(로컬 AI 의 글 그대로, 마크다운 포함)
+  onAnswer: (text: string, general?: boolean) => void;
   // 컨텍스트 창에 맞추느라 이번 요청에서 빼야 했던 가장 오래된 대화 턴 수(0 이면 전부 들어갔다)
   onContextTrim?: (droppedTurns: number) => void;
   // 업무 메모를 보고서 초안으로 정리할 수 있는 화면인지 — 그럴 때만 의도에 "업무 메모"를 넣는다
   canWriteFromNotes: boolean;
+  // 규칙으로 업무 메모로 보이는 글(looksLikeWorkNotes) — 일반 대화가 아니면 의도 분류 없이 메모 정리로 넘긴다
+  likelyNotes?: boolean;
   // 이번 요청이 작성 중인 폼을 바꿀 수 있다고 정해졌다 — 그때부터 본문을 잠근다(조회·대화는 잠그지 않는다)
   onFormLock?: () => void;
   // 생각 과정 — 단계마다(같은 key 는 고쳐 쓴다) 알린다. 응답이 느려 기다리는 동안 무엇을 하는지 보여 준다
@@ -943,6 +955,7 @@ export async function runAgentChatTurn({
   onAnswer,
   onContextTrim,
   canWriteFromNotes,
+  likelyNotes,
   onFormLock,
   onThinking,
   onFreshStart,
@@ -951,6 +964,32 @@ export async function runAgentChatTurn({
 }: Readonly<RunOptions>): Promise<AgentChatTurnResult> {
   // 모델을 기다리는 사이 화면을 옮겨도 요청할 때의 화면을 기준으로 한다
   const scope: AgentRequestScope = { path: window.location.pathname };
+  // 서비스와 관계없는 대화면 앱 상황·의도 분류·도구 없이 로컬 AI 의 답을 그대로 내보낸다(general-chat.ts)
+  const lastTurn = history.at(-1);
+  const lastText = lastTurn?.role === 'user' ? lastTurn.text : '';
+  const usableTools = getTools().filter((t) => !t.requires || t.requires(lastText, scope));
+  const formNames = namesInState(
+    stateOf(
+      getTools()
+        .filter((t) => t.kind === 'edit' && t.inputContext)
+        .slice(0, 1),
+      scope
+    )
+  );
+  onThinking?.({ key: 'general', label: '답을 준비하는 중', status: 'running' });
+  const general = await isGeneralChat({
+    history,
+    pointsAtTool: usableTools.some((t) => t.preferredWhen?.(lastText, scope)),
+    names: [...formNames.project, ...formNames.task, ...formNames.detail].filter((name) => name.trim().length >= 2),
+    signal,
+  });
+  if (general) {
+    const reply = await answerGeneralChat(history, signal, (text) => onAnswer(text, true));
+    onThinking?.({ key: 'general', label: '일반 대화로 답했어요', status: 'done' });
+    return { turns: [reply], route: null };
+  }
+  onThinking?.({ key: 'general', label: '서비스와 관련된 말인지 확인했어요', status: 'done' });
+  if (likelyNotes) return { turns: [], route: 'notes' };
   // 지금 상황은 요청할 때 한 번 읽는다 — 첫 단계(의도 분류)부터 어느 화면에서 누가 무엇을 가진 채 부탁했는지 알고 고르게.
   // 예전에는 도구를 불러야 알아서, 첫 단계는 화면·회원 여부·기록 유무를 모른 채 판단했다. 읽지 못해도 요청은 처리한다.
   const situation = getSituation ? await getSituation(scope).catch(() => null) : null;
@@ -1191,6 +1230,11 @@ export async function runAgentChatTurn({
     let kind: AgentToolKind | 'any' | null = unsupported
       ? 'any'
       : (INTENTS.find((i) => i.label === intent)?.kind ?? null);
+    // Nano 가 무엇을 할 수 있는지 묻는 말은 도구를 돌리지 않고 앱 안내로 답한다 — "안녕! 뭐 할 수 있어?"를 조회로 골라 보고서를 읊었다
+    if (kind !== null && asksAboutNano(request) && !DATA_QUESTION.test(request)) {
+      kind = null;
+      think('intent', '요청 이해: 대화', 'done');
+    }
     // 대화로 분류됐어도 사용자 데이터를 묻는 말이면 조회한다 — 도구 없이 답하면 기록을 지어냈다("어제 뭐 했어?")
     if (
       kind === null &&
